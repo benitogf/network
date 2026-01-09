@@ -5,7 +5,15 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
+)
+
+var (
+	cachedLocalIPs     []string
+	cachedLocalIPsMu   sync.RWMutex
+	cachedLocalIPsTime time.Time
+	localIPsTTL        = 20 * time.Second
 )
 
 func IsValidIP(address string) bool {
@@ -68,7 +76,7 @@ func isIPv4(address string) bool {
 	return strings.Count(address, ":") < 2
 }
 
-func GetLocalIPs() []string {
+func GetLocalIPsUncached() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		log.Fatal("failed to retrieve network interfaces")
@@ -92,6 +100,32 @@ func GetLocalIPs() []string {
 	}
 
 	return result
+}
+
+func GetLocalIPs() []string {
+	cachedLocalIPsMu.RLock()
+	if time.Since(cachedLocalIPsTime) < localIPsTTL && cachedLocalIPs != nil {
+		ips := cachedLocalIPs
+		cachedLocalIPsMu.RUnlock()
+		return ips
+	}
+	cachedLocalIPsMu.RUnlock()
+
+	cachedLocalIPsMu.Lock()
+	defer cachedLocalIPsMu.Unlock()
+	if time.Since(cachedLocalIPsTime) < localIPsTTL && cachedLocalIPs != nil {
+		return cachedLocalIPs
+	}
+	cachedLocalIPs = GetLocalIPsUncached()
+	cachedLocalIPsTime = time.Now()
+	return cachedLocalIPs
+}
+
+func InvalidateLocalIPsCache() {
+	cachedLocalIPsMu.Lock()
+	cachedLocalIPs = nil
+	cachedLocalIPsTime = time.Time{}
+	cachedLocalIPsMu.Unlock()
 }
 
 // SelfIP  helps getting the machine IP, first we get all interfaces, then we iterate
